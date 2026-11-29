@@ -28,7 +28,13 @@ A app faz-se passar por um **leitor de música ativo**:
 | Auricular: seguinte | Feito |
 | Auricular: anterior | Repetir |
 | Auricular: play/pausa / botão do fio | Pausa / continuar |
+| Auricular: volume + / − (volume absoluto Bluetooth) | Feito / Repetir (desligável em Configurar) |
 | Notificação / ecrã de bloqueio | Feito · Saltar · Não há |
+
+Muitos auriculares Bluetooth mudam o volume diretamente (volume absoluto AVRCP), sem passar pela MediaSession.
+Para esses, a app vê o volume multimédia mudar durante a sessão, trata isso como comando e repõe o volume
+(`Prefs.HEADSET_VOLUME_UP/DOWN`). Se o volume estiver no máximo ou no mínimo ao começar, a app afasta-o 1 nível,
+para os dois botões funcionarem. A alternativa é configurar os gestos na app dos auriculares para "faixa seguinte/anterior".
 
 Há um intervalo mínimo de 400 ms entre teclas (`Prefs.KEY_DEBOUNCE_MS`), e manter uma tecla carregada só conta uma vez.
 O mapeamento por defeito das teclas de volume está em `Prefs.DEFAULT_VOLUME_UP/DOWN` e pode ser trocado em **Configurar › Teclas de volume**.

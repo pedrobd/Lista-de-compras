@@ -145,6 +145,7 @@ fun HomeScreen(prefs: Prefs, onOpenSetup: () -> Unit, onOpenDiagnostics: () -> U
             Text(
                 "Volume +: ${prefs.volumeUpAction.label}   ·   Volume −: ${prefs.volumeDownAction.label}\n" +
                     "Auriculares: seguinte = feito · anterior = repetir · play/pausa = pausa\n" +
+                    (if (prefs.headsetVolumeAsCommands) "Volume dos auriculares: + = ${Prefs.HEADSET_VOLUME_UP.label} · − = ${Prefs.HEADSET_VOLUME_DOWN.label}\n" else "") +
                     "Ajusta o volume ANTES de começar: durante a sessão as teclas de volume são da app.",
                 style = MaterialTheme.typography.bodySmall,
             )

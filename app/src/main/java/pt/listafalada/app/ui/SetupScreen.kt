@@ -58,6 +58,7 @@ fun SetupScreen(prefs: Prefs, resumeTick: Int, onFinish: () -> Unit) {
     }
     val batteryOk = remember(tick) { XiaomiIntents.isIgnoringBatteryOptimizations(context) }
     var swapped by remember { mutableStateOf(prefs.volumeKeysSwapped) }
+    var headsetVolume by remember { mutableStateOf(prefs.headsetVolumeAsCommands) }
 
     Scaffold(topBar = { TopAppBar(title = { Text("Configuração") }) }) { padding ->
         Column(
@@ -152,6 +153,27 @@ fun SetupScreen(prefs: Prefs, resumeTick: Int, onFinish: () -> Unit) {
                         })
                     }
                     Text("Aplica-se na próxima vez que carregares em Começar.", style = MaterialTheme.typography.bodySmall)
+                }
+            }
+
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("8. Auriculares que mudam o volume", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        "Se os botões ou gestos dos auriculares mudam o volume em vez de passar de faixa, " +
+                            "a app trata essa mudança como comando e repõe o volume: " +
+                            "volume + = ${Prefs.HEADSET_VOLUME_UP.label}, volume − = ${Prefs.HEADSET_VOLUME_DOWN.label}. " +
+                            "Alternativa: na app dos auriculares, põe esses gestos em \"faixa seguinte/anterior\".",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Usar o volume dos auriculares como comando", modifier = Modifier.weight(1f))
+                        Switch(checked = headsetVolume, onCheckedChange = {
+                            headsetVolume = it
+                            prefs.headsetVolumeAsCommands = it
+                            AppLog.i("Volume dos auriculares como comando: ${if (it) "ligado" else "desligado"}")
+                        })
+                    }
                 }
             }
 

@@ -6,6 +6,7 @@ import android.content.Context
 enum class KeyAction(val label: String) {
     DONE("Feito"),
     LISTEN("Toca e fala"),
+    REPEAT("Repetir"),
 }
 
 /**
@@ -31,6 +32,14 @@ class Prefs(context: Context) {
     val volumeDownAction: KeyAction
         get() = if (volumeKeysSwapped) DEFAULT_VOLUME_UP else DEFAULT_VOLUME_DOWN
 
+    /**
+     * Auriculares cujos botões mudam o volume (volume absoluto Bluetooth): a mudança de volume
+     * multimédia durante a sessão é tratada como comando e o volume é reposto.
+     */
+    var headsetVolumeAsCommands: Boolean
+        get() = sp.getBoolean(KEY_HEADSET_VOLUME, true)
+        set(v) = sp.edit().putBoolean(KEY_HEADSET_VOLUME, v).apply()
+
     var lastExitInfoSeen: Long
         get() = sp.getLong(KEY_LAST_EXIT, 0L)
         set(v) = sp.edit().putLong(KEY_LAST_EXIT, v).apply()
@@ -40,11 +49,16 @@ class Prefs(context: Context) {
         val DEFAULT_VOLUME_UP = KeyAction.DONE
         val DEFAULT_VOLUME_DOWN = KeyAction.LISTEN
 
+        /** Botões de volume dos auriculares (quando mudam o volume em vez de enviar teclas). */
+        val HEADSET_VOLUME_UP = KeyAction.DONE
+        val HEADSET_VOLUME_DOWN = KeyAction.REPEAT
+
         /** Intervalo mínimo entre teclas, para não saltar dois itens por engano. */
         const val KEY_DEBOUNCE_MS = 400L
 
         private const val KEY_SETUP_DONE = "setup_done"
         private const val KEY_SWAPPED = "volume_keys_swapped"
+        private const val KEY_HEADSET_VOLUME = "headset_volume_as_commands"
         private const val KEY_LAST_EXIT = "last_exit_info_seen"
     }
 }

@@ -13,6 +13,8 @@ import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.graphics.drawable.Icon
 import android.media.AudioAttributes
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaMetadata
@@ -70,6 +72,11 @@ class ListaService : Service() {
     private var lastHeard: String? = null
     private var lastKeyAt = 0L
     private var micTypeActive = false
+
+    /** Volume multimédia "de referência" durante a sessão (para os auriculares que mudam o volume). */
+    private var baselineVolume = -1
+    private var ignoreVolumeUntil = 0L
+    private var volumeWatchRegistered = false
 
     // ---------------------------------------------------------------- ciclo de vida
 
@@ -147,6 +154,7 @@ class ListaService : Service() {
         requestAudioFocus()
         silent.start()
         registerScreenReceiver()
+        startVolumeWatch()
         handler.postDelayed(heartbeat, HEARTBEAT_MS)
 
         AppLog.i("Sessão iniciada com ${s.snapshot().total} itens · volume + = ${prefs.volumeUpAction.label}, volume − = ${prefs.volumeDownAction.label}")
@@ -173,6 +181,7 @@ class ListaService : Service() {
         abandonAudioFocus()
         releaseWakeLock()
         unregisterScreenReceiver()
+        stopVolumeWatch()
 
         SessionStore.mutable.value = UiState(running = false, snapshot = last, lastHeard = lastHeard)
         if (!fromDestroy) {
@@ -328,12 +337,110 @@ class ListaService : Service() {
             AppLog.i("Tecla: volume ${if (up) "+" else "−"}${if (ok) "" else " (ignorada: debounce)"}")
             if (!ok) return
             val action = if (up) prefs.volumeUpAction else prefs.volumeDownAction
-            dispatch(if (action == KeyAction.DONE) Command.Done else Command.Listen, "tecla volume ${if (up) "+" else "−"}")
+            dispatch(action.toCommand(), "tecla volume ${if (up) "+" else "−"}")
         }
 
         override fun onSetVolumeTo(volume: Int) {
             AppLog.i("Volume remoto: pedido para pôr em $volume (ignorado)")
         }
+    }
+
+    private fun KeyAction.toCommand(): Command = when (this) {
+        KeyAction.DONE -> Command.Done
+        KeyAction.LISTEN -> Command.Listen
+        KeyAction.REPEAT -> Command.Repeat
+    }
+
+    // ---------------------------------------------------------------- auriculares que mudam o volume
+
+    /*
+     * Muitos auriculares Bluetooth mandam "volume +/−" como volume absoluto (AVRCP): o Android muda o
+     * volume diretamente, sem passar pela MediaSession nem pelo VolumeProvider. A única forma de os
+     * apanhar é ver o volume multimédia mudar, tratar isso como comando e repor o volume.
+     */
+    private val volumeChangedReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.getIntExtra(EXTRA_VOLUME_STREAM_TYPE, -1) == AudioManager.STREAM_MUSIC) onMusicVolumeChanged()
+        }
+    }
+
+    private val deviceCallback = object : AudioDeviceCallback() {
+        override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>) = onOutputChanged("ligado", addedDevices)
+        override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>) = onOutputChanged("desligado", removedDevices)
+    }
+
+    private fun onOutputChanged(what: String, devices: Array<out AudioDeviceInfo>) {
+        val outputs = devices.filter { it.isSink }
+        if (outputs.isEmpty() || session == null) return
+        AppLog.i("Áudio: $what ${outputs.joinToString { it.productName.toString() + " (tipo " + it.type + ")" }}")
+        // Ao trocar de saída o volume muda sozinho: não é um comando.
+        ignoreVolumeUntil = SystemClock.elapsedRealtime() + 2500
+        handler.postDelayed({ resetBaselineVolume() }, 1500)
+    }
+
+    private fun startVolumeWatch() {
+        if (volumeWatchRegistered) return
+        resetBaselineVolume()
+        val filter = IntentFilter(VOLUME_CHANGED_ACTION)
+        // Difusão do sistema não documentada mas estável; EXPORTED para garantir que chega.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(volumeChangedReceiver, filter, Context.RECEIVER_EXPORTED)
+        } else {
+            registerReceiver(volumeChangedReceiver, filter)
+        }
+        audioManager.registerAudioDeviceCallback(deviceCallback, handler)
+        // O callback anuncia logo os dispositivos atuais: ignora esse arranque.
+        ignoreVolumeUntil = SystemClock.elapsedRealtime() + 1500
+        volumeWatchRegistered = true
+    }
+
+    private fun stopVolumeWatch() {
+        if (!volumeWatchRegistered) return
+        try { unregisterReceiver(volumeChangedReceiver) } catch (_: Throwable) {}
+        audioManager.unregisterAudioDeviceCallback(deviceCallback)
+        volumeWatchRegistered = false
+        baselineVolume = -1
+    }
+
+    /** Guarda o volume atual; se estiver no máximo/mínimo, afasta 1 nível para o +/− se notar. */
+    private fun resetBaselineVolume() {
+        if (session == null) return
+        val stream = AudioManager.STREAM_MUSIC
+        var v = audioManager.getStreamVolume(stream)
+        val max = audioManager.getStreamMaxVolume(stream)
+        val min = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) audioManager.getStreamMinVolume(stream) else 0
+        if (prefs.headsetVolumeAsCommands && (v >= max || v <= min)) {
+            val adjusted = if (v >= max) max - 1 else min + 1
+            AppLog.i("Volume multimédia em $v (limite): a pôr em $adjusted para os botões dos auriculares funcionarem nos dois sentidos")
+            baselineVolume = adjusted
+            audioManager.setStreamVolume(stream, adjusted, 0)
+            v = adjusted
+        }
+        baselineVolume = v
+        AppLog.i("Volume multimédia de referência: $v de $max")
+    }
+
+    private fun onMusicVolumeChanged() {
+        if (session == null || baselineVolume < 0) return
+        val now = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+        if (now == baselineVolume) return // a nossa própria reposição
+        val up = now > baselineVolume
+        if (SystemClock.elapsedRealtime() < ignoreVolumeUntil) {
+            AppLog.i("Volume multimédia mudou $baselineVolume → $now (troca de saída, ignorado)")
+            baselineVolume = now
+            return
+        }
+        if (!prefs.headsetVolumeAsCommands) {
+            AppLog.i("Volume multimédia mudou $baselineVolume → $now (comandos por volume desligados)")
+            baselineVolume = now
+            return
+        }
+        val ok = debounced()
+        AppLog.i("Volume multimédia mudou $baselineVolume → $now: botão ${if (up) "+" else "−"} dos auriculares${if (ok) "" else " (ignorado: debounce)"}")
+        audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, baselineVolume, 0)
+        if (!ok) return
+        val action = if (up) Prefs.HEADSET_VOLUME_UP else Prefs.HEADSET_VOLUME_DOWN
+        dispatch(action.toCommand(), "auricular volume ${if (up) "+" else "−"}")
     }
 
     private val mediaCallback = object : MediaSession.Callback() {
@@ -657,6 +764,9 @@ class ListaService : Service() {
         const val ACTION_HOW_MANY = "pt.listafalada.action.HOW_MANY"
         const val ACTION_PAUSE = "pt.listafalada.action.PAUSE"
         const val ACTION_LISTEN = "pt.listafalada.action.LISTEN"
+
+        private const val VOLUME_CHANGED_ACTION = "android.media.VOLUME_CHANGED_ACTION"
+        private const val EXTRA_VOLUME_STREAM_TYPE = "android.media.EXTRA_VOLUME_STREAM_TYPE"
 
         private const val CUSTOM_SKIP = "skip"
         private const val CUSTOM_MISSING = "missing"
